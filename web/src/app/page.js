@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import StlViewer from "../components/StlViewer";
 
 export default function Home() {
@@ -36,6 +36,83 @@ export default function Home() {
   const [checkError, setCheckError] = useState("");
   const [checkReport, setCheckReport] = useState(null);
 
+  // Auth & History state
+  const [user, setUser] = useState(null);
+  const [authMode, setAuthMode] = useState("signin");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [historyItems, setHistoryItems] = useState([]);
+
+  async function loadHistory() {
+    const res = await fetch("/api/history");
+    if (res.ok) {
+      const data = await res.json();
+      setHistoryItems(data.items || []);
+    } else {
+      setHistoryItems([]);
+    }
+  }
+
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.user) {
+          setUser(d.user);
+          loadHistory();
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  async function handleAuth(e) {
+    e.preventDefault();
+    setAuthError("");
+    const endpoint =
+      authMode === "signup" ? "/api/auth/signup" : "/api/auth/signin";
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: authEmail, password: authPassword }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setAuthError(data.detail || "Authentication failed");
+      return;
+    }
+    setUser(data.user);
+    setAuthPassword("");
+    loadHistory();
+  }
+
+  async function handleLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setUser(null);
+    setHistoryItems([]);
+  }
+
+  async function saveToHistory(data, shapeName) {
+    if (!user) return;
+    await fetch("/api/history", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        shape: shapeName,
+        length: data.length,
+        width: data.width,
+        height: data.height,
+        material: data.material,
+        filament_grams: data.filament_grams,
+        print_time: data.print_time,
+        total_cost_pkr: data.cost_pkr?.total ?? null,
+        stl_file: data.stl_file,
+        gcode_file: data.gcode_file,
+      }),
+    });
+    loadHistory();
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
     setLoading(true);
@@ -68,6 +145,8 @@ export default function Home() {
         throw new Error(data.detail || "Generation failed");
       }
       setResult(data);
+      saveToHistory(data, "uploaded");
+      saveToHistory(data, shape);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -183,6 +262,8 @@ export default function Home() {
         throw new Error(data.detail || "Slicing failed");
       }
       setResult(data);
+      saveToHistory(data, "uploaded");
+      saveToHistory(data, shape);
     } catch (err) {
       setCheckError(err.message);
     } finally {
@@ -200,7 +281,74 @@ export default function Home() {
 
   return (
     <main className="container">
-      <h1>Scan2Print AI</h1>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "12px",
+          marginBottom: "16px",
+        }}
+      >
+        <h1 style={{ marginBottom: 0 }}>Scan2Print AI</h1>
+
+        {user ? (
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <span style={{ fontSize: "0.9rem" }}>
+              Signed in as <strong>{user.email}</strong>
+            </span>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              onClick={handleLogout}
+            >
+              Logout
+            </button>
+          </div>
+        ) : (
+          <form
+            onSubmit={handleAuth}
+            style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}
+          >
+            <input
+              type="email"
+              placeholder="Email"
+              value={authEmail}
+              onChange={(e) => setAuthEmail(e.target.value)}
+              required
+              style={{ padding: "6px 10px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+            />
+            <input
+              type="password"
+              placeholder="Password"
+              value={authPassword}
+              onChange={(e) => setAuthPassword(e.target.value)}
+              required
+              style={{ padding: "6px 10px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+            />
+            <button className="btn" type="submit">
+              {authMode === "signup" ? "Sign Up" : "Sign In"}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setAuthMode(authMode === "signup" ? "signin" : "signup")
+              }
+              style={{
+                background: "none",
+                border: "none",
+                color: "#2563eb",
+                cursor: "pointer",
+                fontSize: "0.85rem",
+              }}
+            >
+              {authMode === "signup" ? "Have an account? Sign In" : "New? Sign Up"}
+            </button>
+            {authError && <span className="error">{authError}</span>}
+          </form>
+        )}
+      </div>
 
       <div className="grid">
         {/* Left column: Input Forms */}
@@ -494,7 +642,10 @@ export default function Home() {
                   className="btn btn-secondary"
                   type="button"
                   onClick={handleAutoFix}
-                  disabled={checkLoading}
+                  disabled={
+                    checkLoading ||
+                    !checkReport.problems.some((p) => p.auto_fixable)
+                  }
                 >
                   Auto-fix
                 </button>
@@ -591,6 +742,53 @@ export default function Home() {
                 </a>
               </div>
             </>
+          )}
+
+          {user && (
+            <div style={{ marginTop: "20px", borderTop: "1px solid #e2e8f0", paddingTop: "14px" }}>
+              <h2 style={{ fontSize: "1.05rem", marginBottom: "8px" }}>
+                Your Print History
+              </h2>
+              {historyItems.length === 0 ? (
+                <p style={{ fontSize: "0.875rem", color: "#64748b" }}>
+                  No saved prints yet. Generate & slice a model to save it here.
+                </p>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {historyItems.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: "6px",
+                        background: "#f8fafc",
+                        border: "1px solid #e2e8f0",
+                        fontSize: "0.85rem",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "8px",
+                      }}
+                    >
+                      <span>
+                        <strong>{item.shape}</strong> ({item.length}×{item.width}×{item.height} mm) —{" "}
+                        {item.material}, {item.filament_grams ?? "?"}g, {item.print_time ?? "?"}, PKR{" "}
+                        {item.total_cost_pkr ?? 0}
+                      </span>
+                      <span style={{ display: "flex", gap: "8px" }}>
+                        <a href={`/api/files/${item.stl_file}`} download={item.stl_file}>
+                          STL
+                        </a>
+                        <a href={`/api/files/${item.gcode_file}`} download={item.gcode_file}>
+                          G-code
+                        </a>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </section>
       </div>
