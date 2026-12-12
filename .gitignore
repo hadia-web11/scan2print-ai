@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Generated 3D files
+service/output/
+*.stl
+*.gcode
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
