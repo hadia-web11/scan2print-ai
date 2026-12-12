@@ -13,3 +13,7 @@ service/output/
 .DS_Store
 Thumbs.db
 .vscode/
+
+node_modules/
+.next/
+.env*
