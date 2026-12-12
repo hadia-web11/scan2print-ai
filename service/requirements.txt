@@ -3,3 +3,5 @@ uvicorn
 trimesh
 numpy
 manifold3d
+python-multipart
+networkx
