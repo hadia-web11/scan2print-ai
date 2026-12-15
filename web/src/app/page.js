@@ -2,8 +2,13 @@
 
 import { useEffect, useState } from "react";
 import StlViewer from "../components/StlViewer";
+import Logo from "../components/Logo";
 
 export default function Home() {
+  // Active tool tab on the left panel
+  const [activeTab, setActiveTab] = useState("generate");
+  const [historyPreviewFile, setHistoryPreviewFile] = useState(null);
+
   // Generator form state
   const [shape, setShape] = useState("box");
   const [length, setLength] = useState("20");
@@ -36,8 +41,8 @@ export default function Home() {
   const [checkError, setCheckError] = useState("");
   const [checkReport, setCheckReport] = useState(null);
 
-  // Auth & History state
-  const [user, setUser] = useState(null);
+  // Auth & History state (undefined = checking session)
+  const [user, setUser] = useState(undefined);
   const [authMode, setAuthMode] = useState("signin");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
@@ -61,9 +66,11 @@ export default function Home() {
         if (d.user) {
           setUser(d.user);
           loadHistory();
+        } else {
+          setUser(null);
         }
       })
-      .catch(() => {});
+      .catch(() => setUser(null));
   }, []);
 
   async function handleAuth(e) {
@@ -113,12 +120,18 @@ export default function Home() {
     loadHistory();
   }
 
+  async function handleDeleteHistory(id) {
+    await fetch(`/api/history?id=${id}`, { method: "DELETE" });
+    loadHistory();
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
     setLoading(true);
     setError("");
     setCheckReport(null);
     setRepairResult(null);
+    setHistoryPreviewFile(null);
 
     try {
       const payload = {
@@ -146,7 +159,6 @@ export default function Home() {
       }
       setResult(data);
       saveToHistory(data, "uploaded");
-      saveToHistory(data, shape);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -263,7 +275,6 @@ export default function Home() {
       }
       setResult(data);
       saveToHistory(data, "uploaded");
-      saveToHistory(data, shape);
     } catch (err) {
       setCheckError(err.message);
     } finally {
@@ -271,88 +282,161 @@ export default function Home() {
     }
   }
 
-  const previewUrl = repairResult
-    ? `/api/files/${repairResult.repaired_file}`
-    : checkReport
-      ? `/api/files/${checkReport.model_file}`
-      : result
-        ? `/api/files/${result.stl_file}`
-        : null;
+  const previewUrl = historyPreviewFile
+    ? `/api/files/${historyPreviewFile}`
+    : repairResult
+      ? `/api/files/${repairResult.repaired_file}`
+      : checkReport
+        ? `/api/files/${checkReport.model_file}`
+        : result
+          ? `/api/files/${result.stl_file}`
+          : null;
 
-  return (
-    <main className="container">
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: "12px",
-          marginBottom: "16px",
-        }}
-      >
-        <h1 style={{ marginBottom: 0 }}>Scan2Print AI</h1>
+  // 1. Loading state while checking login session
+  if (user === undefined) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card" style={{ textAlign: "center" }}>
+          <Logo size={42} />
+          <p className="auth-subtitle">Loading workspace...</p>
+        </div>
+      </main>
+    );
+  }
 
-        {user ? (
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <span style={{ fontSize: "0.9rem" }}>
-              Signed in as <strong>{user.email}</strong>
-            </span>
-            <button
-              className="btn btn-secondary"
-              type="button"
-              onClick={handleLogout}
-            >
-              Logout
-            </button>
+  // 2. First screen (Home): Sign In / Sign Up gate over the dark 3D theme
+  if (!user) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <div style={{ display: "flex", justifyContent: "center" }}>
+            <Logo size={42} />
           </div>
-        ) : (
-          <form
-            onSubmit={handleAuth}
-            style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}
-          >
-            <input
-              type="email"
-              placeholder="Email"
-              value={authEmail}
-              onChange={(e) => setAuthEmail(e.target.value)}
-              required
-              style={{ padding: "6px 10px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-            />
-            <input
-              type="password"
-              placeholder="Password"
-              value={authPassword}
-              onChange={(e) => setAuthPassword(e.target.value)}
-              required
-              style={{ padding: "6px 10px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-            />
-            <button className="btn" type="submit">
-              {authMode === "signup" ? "Sign Up" : "Sign In"}
-            </button>
+          <p className="auth-subtitle" style={{ textAlign: "center" }}>
+            Turn 2D sketches and 3D models into print-ready G-code with
+            auto-orientation, mesh repair, and cost estimation.
+          </p>
+
+          <div className="auth-tabs">
             <button
               type="button"
-              onClick={() =>
-                setAuthMode(authMode === "signup" ? "signin" : "signup")
-              }
-              style={{
-                background: "none",
-                border: "none",
-                color: "#2563eb",
-                cursor: "pointer",
-                fontSize: "0.85rem",
+              className={`auth-tab ${authMode === "signin" ? "active" : ""}`}
+              onClick={() => {
+                setAuthMode("signin");
+                setAuthError("");
               }}
             >
-              {authMode === "signup" ? "Have an account? Sign In" : "New? Sign Up"}
+              Sign In
             </button>
-            {authError && <span className="error">{authError}</span>}
+            <button
+              type="button"
+              className={`auth-tab ${authMode === "signup" ? "active" : ""}`}
+              onClick={() => {
+                setAuthMode("signup");
+                setAuthError("");
+              }}
+            >
+              Sign Up
+            </button>
+          </div>
+
+          <form onSubmit={handleAuth}>
+            <div className="field">
+              <label htmlFor="authEmail">Email</label>
+              <input
+                id="authEmail"
+                type="email"
+                placeholder="student@university.edu"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="authPassword">Password</label>
+              <input
+                id="authPassword"
+                type="password"
+                placeholder="••••••••"
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                required
+              />
+            </div>
+
+            <button
+              className="btn"
+              type="submit"
+              style={{ width: "100%", marginTop: "6px" }}
+            >
+              {authMode === "signup" ? "Create Account" : "Sign In"}
+            </button>
+
+            {authError && <p className="error">{authError}</p>}
           </form>
-        )}
-      </div>
+        </div>
+      </main>
+    );
+  }
+
+  // 3. Signed-in Dashboard
+  return (
+    <main className="container">
+      <header className="topbar">
+        <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
+          <Logo size={34} />
+          <a
+            className="btn"
+            href="/drawing"
+            style={{ fontSize: "0.85rem", padding: "7px 13px" }}
+          >
+            Drawing to G-code
+          </a>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          <span style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
+            <strong>{user.email}</strong>
+          </span>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            onClick={handleLogout}
+          >
+            Logout
+          </button>
+        </div>
+      </header>
 
       <div className="grid">
-        {/* Left column: Input Forms */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+        {/* Left column: Tabbed Tools (Generate / Check Model / Repair) */}
+        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          <div className="auth-tabs" style={{ gridTemplateColumns: "1fr 1fr 1fr", marginBottom: 0 }}>
+            <button
+              type="button"
+              className={`auth-tab ${activeTab === "generate" ? "active" : ""}`}
+              onClick={() => setActiveTab("generate")}
+            >
+              Generate
+            </button>
+            <button
+              type="button"
+              className={`auth-tab ${activeTab === "check" ? "active" : ""}`}
+              onClick={() => setActiveTab("check")}
+            >
+              Check Model
+            </button>
+            <button
+              type="button"
+              className={`auth-tab ${activeTab === "repair" ? "active" : ""}`}
+              onClick={() => setActiveTab("repair")}
+            >
+              Repair
+            </button>
+          </div>
+
+          {activeTab === "generate" && (
           <section className="card">
             <h2 style={{ fontSize: "1.1rem", marginBottom: "12px" }}>
               Generate & Slice
@@ -506,7 +590,9 @@ export default function Home() {
               {error && <p className="error">{error}</p>}
             </form>
           </section>
+          )}
 
+          {activeTab === "check" && (
           <section className="card">
             <h2 style={{ fontSize: "1.1rem", marginBottom: "12px" }}>
               Check My Model (STL / OBJ / 3MF)
@@ -532,7 +618,9 @@ export default function Home() {
               {checkError && <p className="error">{checkError}</p>}
             </form>
           </section>
+          )}
 
+          {activeTab === "repair" && (
           <section className="card">
             <h2 style={{ fontSize: "1.1rem", marginBottom: "12px" }}>
               Mesh Repair (STL)
@@ -580,6 +668,7 @@ export default function Home() {
               </div>
             )}
           </section>
+          )}
         </div>
 
         {/* Right column: 3D Preview, Check Report, Stats & Downloads */}
@@ -620,16 +709,16 @@ export default function Home() {
                       key={p.id}
                       style={{
                         padding: "10px",
-                        borderRadius: "6px",
+                        borderRadius: "8px",
                         border: "1px solid",
-                        borderColor: p.severity === "error" ? "#fca5a5" : "#fcd34d",
-                        background: p.severity === "error" ? "#fef2f2" : "#fffbeb",
+                        borderColor: p.severity === "error" ? "rgba(248,113,113,0.45)" : "rgba(251,191,36,0.45)",
+                        background: p.severity === "error" ? "rgba(127,29,29,0.35)" : "rgba(120,53,15,0.35)",
                         fontSize: "0.875rem",
                       }}
                     >
                       <strong>{p.title}</strong>
                       <p style={{ marginTop: "2px" }}>{p.explanation}</p>
-                      <p style={{ marginTop: "2px", color: "#475569" }}>
+                      <p style={{ marginTop: "2px", color: "#cbd5e1" }}>
                         <em>Fix:</em> {p.suggested_fix}
                       </p>
                     </div>
@@ -756,33 +845,46 @@ export default function Home() {
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                   {historyItems.map((item) => (
-                    <div
-                      key={item.id}
-                      style={{
-                        padding: "8px 10px",
-                        borderRadius: "6px",
-                        background: "#f8fafc",
-                        border: "1px solid #e2e8f0",
-                        fontSize: "0.85rem",
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        flexWrap: "wrap",
-                        gap: "8px",
-                      }}
-                    >
+                    <div key={item.id} className="history-item">
                       <span>
                         <strong>{item.shape}</strong> ({item.length}×{item.width}×{item.height} mm) —{" "}
                         {item.material}, {item.filament_grams ?? "?"}g, {item.print_time ?? "?"}, PKR{" "}
                         {item.total_cost_pkr ?? 0}
                       </span>
-                      <span style={{ display: "flex", gap: "8px" }}>
+                      <span style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryPreviewFile(item.stl_file)}
+                          style={{
+                            background: "none",
+                            border: "none",
+                            color: "#38bdf8",
+                            cursor: "pointer",
+                            fontSize: "0.85rem",
+                            fontWeight: 600,
+                          }}
+                        >
+                          Preview
+                        </button>
                         <a href={`/api/files/${item.stl_file}`} download={item.stl_file}>
                           STL
                         </a>
                         <a href={`/api/files/${item.gcode_file}`} download={item.gcode_file}>
                           G-code
                         </a>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteHistory(item.id)}
+                          style={{
+                            background: "none",
+                            border: "none",
+                            color: "#f87171",
+                            cursor: "pointer",
+                            fontSize: "0.85rem",
+                          }}
+                        >
+                          Delete
+                        </button>
                       </span>
                     </div>
                   ))}

@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
+import Logo from "../../components/Logo";
+import StlViewer from "../../components/StlViewer";
 
 export default function DrawingPage() {
   const [user, setUser] = useState(undefined);
@@ -63,8 +65,13 @@ export default function DrawingPage() {
 
   return (
     <main className="container">
-      <p><a href="/">Back</a></p>
-      <section className="card">
+      <header className="topbar">
+        <Logo size={34} />
+        <a className="btn btn-secondary" href="/">
+          Back to Dashboard
+        </a>
+      </header>
+      <section className="card" style={{ marginBottom: "16px" }}>
         <h2>Drawing to G-code</h2>
         <form onSubmit={analyze}>
           <input type="file" accept="image/jpeg,image/png" onChange={(e) => setFile(e.target.files[0] || null)} />
@@ -95,12 +102,44 @@ export default function DrawingPage() {
       )}
 
       {out && (
-        <section className="card">
-          <h2>G-code (saved to History)</h2>
-          <p>{out.material} | {out.filament_grams} g | {out.print_time}</p>
-          <textarea value={gcode} onChange={(e) => setGcode(e.target.value)} rows={24} spellCheck={false}
-            style={{ width: "100%", fontFamily: "monospace", fontSize: "12px" }} />
-          <button className="btn" onClick={download}>Download .gcode</button>
+        <section className="card" style={{ marginTop: "16px" }}>
+          <h2 style={{ marginBottom: "10px" }}>3D Preview & G-code (saved to History)</h2>
+          <StlViewer stlUrl={`/api/files/${out.stl_file}`} />
+          <div className="stats" style={{ marginBottom: "12px" }}>
+            <div className="stat-box">
+              <div className="stat-label">Material & Filament</div>
+              <div className="stat-value">
+                {out.material} — {out.filament_grams ?? "N/A"} g
+              </div>
+            </div>
+            <div className="stat-box">
+              <div className="stat-label">Print Time</div>
+              <div className="stat-value">{out.print_time ?? "N/A"}</div>
+            </div>
+            <div className="stat-box">
+              <div className="stat-label">Filament Cost</div>
+              <div className="stat-value">PKR {out.cost_pkr?.filament ?? 0}</div>
+            </div>
+            <div className="stat-box">
+              <div className="stat-label">Total Cost</div>
+              <div className="stat-value">PKR {out.cost_pkr?.total ?? 0}</div>
+            </div>
+          </div>
+          <textarea
+            value={gcode}
+            onChange={(e) => setGcode(e.target.value)}
+            rows={14}
+            spellCheck={false}
+            style={{ width: "100%", fontFamily: "monospace", fontSize: "12px" }}
+          />
+          <div className="actions">
+            <a className="btn" href={`/api/files/${out.stl_file}`} download={out.stl_file}>
+              Download STL
+            </a>
+            <button className="btn btn-secondary" onClick={download}>
+              Download .gcode
+            </button>
+          </div>
         </section>
       )}
     </main>

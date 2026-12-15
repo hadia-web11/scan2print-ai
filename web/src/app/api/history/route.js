@@ -54,3 +54,25 @@ export async function POST(request) {
     return NextResponse.json({ detail: err.message }, { status: 500 });
   }
 }
+
+export async function DELETE(request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ detail: "Unauthorized" }, { status: 401 });
+    }
+    const { searchParams } = new URL(request.url);
+    const id = Number(searchParams.get("id"));
+    if (!id) {
+      return NextResponse.json({ detail: "Missing history id" }, { status: 400 });
+    }
+    await initDb();
+    await pool.query("DELETE FROM history WHERE id = $1 AND user_id = $2", [
+      id,
+      user.id,
+    ]);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ detail: err.message }, { status: 500 });
+  }
+}
