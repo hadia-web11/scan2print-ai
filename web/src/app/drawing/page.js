@@ -42,8 +42,9 @@ export default function DrawingPage() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           shape: form.shape, material: form.material,
-          length: Number(form.length), height: Number(form.height),
-          width: form.shape === "box" ? Number(form.width) : null,
+          length: Number(form.length),
+          height: form.shape === "sphere" ? Number(form.length) : Number(form.height),
+          width: form.shape === "box" ? Number(form.width) : form.shape === "sphere" ? Number(form.length) : null,
         }),
       });
       const data = await res.json();
@@ -88,13 +89,13 @@ export default function DrawingPage() {
             <div className="error"><b>Problems:</b><ul>{problems.map((p, i) => <li key={i}>{p}</li>)}</ul></div>
           )}
           <div className="field"><label>Shape</label>
-            <select value={form.shape} onChange={set("shape")}><option value="box">Box</option><option value="cylinder">Cylinder</option><option value="cone">Cone</option></select></div>
+            <select value={form.shape} onChange={set("shape")}><option value="box">Box</option><option value="cylinder">Cylinder</option><option value="cone">Cone</option><option value="sphere">Sphere</option></select></div>
           <div className="field"><label>{form.shape === "box" ? "Length (mm)" : "Diameter (mm)"}</label>
             <input type="number" step="any" min="0.1" max="220" value={form.length} onChange={set("length")} /></div>
           {form.shape === "box" && <div className="field"><label>Width (mm)</label>
             <input type="number" step="any" min="0.1" max="220" value={form.width} onChange={set("width")} /></div>}
-          <div className="field"><label>Height (mm)</label>
-            <input type="number" step="any" min="0.1" max="250" value={form.height} onChange={set("height")} /></div>
+          {form.shape !== "sphere" && <div className="field"><label>Height (mm)</label>
+            <input type="number" step="any" min="0.1" max="250" value={form.height} onChange={set("height")} /></div>}
           <div className="field"><label>Material</label>
             <select value={form.material} onChange={set("material")}>{["PLA", "PETG", "TPU", "ABS"].map((m) => <option key={m}>{m}</option>)}</select></div>
           <button className="btn" onClick={confirmGenerate} disabled={busy}>{busy ? "Working..." : "Confirm and generate G-code"}</button>
@@ -104,6 +105,11 @@ export default function DrawingPage() {
       {out && (
         <section className="card" style={{ marginTop: "16px" }}>
           <h2 style={{ marginBottom: "10px" }}>3D Preview & G-code (saved to History)</h2>
+          {out.warning && (
+            <p style={{ marginBottom: "10px", color: "#fbbf24", fontWeight: 600 }}>
+              Warning: {out.warning}
+            </p>
+          )}
           <StlViewer stlUrl={`/api/files/${out.stl_file}`} />
           <div className="stats" style={{ marginBottom: "12px" }}>
             <div className="stat-box">

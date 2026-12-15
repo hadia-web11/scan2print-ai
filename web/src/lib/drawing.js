@@ -7,7 +7,7 @@ export const MAX_BYTES = 4 * 1024 * 1024;
 const num = z.number().positive().max(250).nullable();
 
 export const drawingSchema = z.object({
-  shape: z.enum(["box", "cylinder", "cone"]).nullable(),
+  shape: z.enum(["box", "cylinder", "cone", "sphere"]).nullable(),
   length: num,
   width: num,
   height: num,
@@ -25,7 +25,7 @@ export function addMissingProblems(d) {
   if (!d.shape) problems.push("Shape could not be identified");
   need("length", d.shape && d.shape !== "box" ? "diameter/length" : "length");
   if (d.shape === "box") need("width", "width");
-  need("height", "height");
+  if (d.shape !== "sphere") need("height", "height");
   if (!d.material) problems.push("Material not stated (choose one)");
   return { ...d, problems };
 }

@@ -137,8 +137,8 @@ export default function Home() {
       const payload = {
         shape,
         length: Number(length),
-        width: shape === "box" ? Number(width) : null,
-        height: Number(height),
+        width: shape === "box" ? Number(width) : shape === "sphere" ? Number(length) : null,
+        height: shape === "sphere" ? Number(length) : Number(height),
         auto_orient: autoOrient,
         material_goal: materialGoal === "manual" ? null : materialGoal,
         material: materialGoal === "manual" ? manualMaterial : null,
@@ -393,6 +393,13 @@ export default function Home() {
           >
             Drawing to G-code
           </a>
+          <a
+            className="btn btn-secondary"
+            href="/scan"
+            style={{ fontSize: "0.85rem", padding: "7px 13px" }}
+          >
+            Scan Mode
+          </a>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
@@ -452,6 +459,7 @@ export default function Home() {
                   <option value="box">Box</option>
                   <option value="cylinder">Cylinder</option>
                   <option value="cone">Cone</option>
+                  <option value="sphere">Sphere</option>
                 </select>
               </div>
 
@@ -487,19 +495,21 @@ export default function Home() {
                 </div>
               )}
 
-              <div className="field">
-                <label htmlFor="height">Height (mm)</label>
-                <input
-                  id="height"
-                  type="number"
-                  step="any"
-                  min="0.1"
-                  max="250"
-                  value={height}
-                  onChange={(e) => setHeight(e.target.value)}
-                  required
-                />
-              </div>
+              {shape !== "sphere" && (
+                <div className="field">
+                  <label htmlFor="height">Height (mm)</label>
+                  <input
+                    id="height"
+                    type="number"
+                    step="any"
+                    min="0.1"
+                    max="250"
+                    value={height}
+                    onChange={(e) => setHeight(e.target.value)}
+                    required
+                  />
+                </div>
+              )}
 
               <div className="field">
                 <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -797,6 +807,11 @@ export default function Home() {
                 <p>
                   <strong>Material:</strong> {result.material_reason}
                 </p>
+                {result.warning && (
+                  <p style={{ marginTop: "6px", color: "#fbbf24", fontWeight: 600 }}>
+                    <strong>Warning:</strong> {result.warning}
+                  </p>
+                )}
                 {result.supports_enabled && (
                   <p style={{ marginTop: "4px", color: "#b45309" }}>
                     <strong>Supports:</strong> Enabled due to overhangs.

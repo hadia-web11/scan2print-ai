@@ -4,8 +4,8 @@ import { getCurrentUser } from "@/lib/auth";
 import { drawingSchema, addMissingProblems, initUsage, usedToday, DAILY_LIMIT, MAX_BYTES } from "@/lib/drawing";
 
 const PROMPT = `You read a simple engineering drawing of ONE object. Return ONLY JSON:
-{"shape":"box"|"cylinder"|"cone"|null,"length":mm|null,"width":mm|null,"height":mm|null,"material":"PLA"|"PETG"|"TPU"|"ABS"|null,"problems":[string]}
-Rules: use only sizes written on the drawing, converted to millimetres. For cylinder/cone, length = diameter and width = null. NEVER guess or estimate a missing value: use null and add a sentence to problems. Also list unclear text, conflicting sizes or unsupported shapes in problems. Material only if written.`;
+{"shape":"box"|"cylinder"|"cone"|"sphere"|null,"length":mm|null,"width":mm|null,"height":mm|null,"material":"PLA"|"PETG"|"TPU"|"ABS"|null,"problems":[string]}
+Rules: use only sizes written on the drawing, converted to millimetres. For cylinder/cone, length = diameter and width = null. For sphere, length = diameter and width = null, height = null. NEVER guess or estimate a missing value: use null and add a sentence to problems. Also list unclear text, conflicting sizes or unsupported shapes in problems. Material only if written.`;
 
 export async function POST(request) {
   const user = await getCurrentUser();

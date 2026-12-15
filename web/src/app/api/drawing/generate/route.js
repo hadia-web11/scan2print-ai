@@ -6,12 +6,14 @@ import { getCurrentUser } from "@/lib/auth";
 const PY = process.env.PYTHON_SERVICE_URL || "http://127.0.0.1:8000";
 
 const confirmed = z.object({
-  shape: z.enum(["box", "cylinder", "cone"]),
+  shape: z.enum(["box", "cylinder", "cone", "sphere"]),
   length: z.number().positive().max(250),
   width: z.number().positive().max(250).nullable().optional(),
-  height: z.number().positive().max(250),
+  height: z.number().positive().max(250).nullable().optional(),
   material: z.enum(["PLA", "PETG", "TPU", "ABS"]),
-}).refine((d) => d.shape !== "box" || d.width, { message: "Width is required for a box" });
+})
+  .refine((d) => d.shape !== "box" || d.width, { message: "Width is required for a box" })
+  .refine((d) => d.shape === "sphere" || d.height, { message: "Height is required" });
 
 // Runs only after the user confirmed the (edited) values. Uses the existing Python /generate and history table.
 export async function POST(request) {
@@ -24,7 +26,13 @@ export async function POST(request) {
     const res = await fetch(`${PY}/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ shape: d.shape, length: d.length, width: d.shape === "box" ? d.width : null, height: d.height, material: d.material }),
+      body: JSON.stringify({
+        shape: d.shape,
+        length: d.length,
+        width: d.shape === "box" ? d.width : d.shape === "sphere" ? d.length : null,
+        height: d.shape === "sphere" ? d.length : d.height,
+        material: d.material,
+      }),
     });
     const g = await res.json();
     if (!res.ok) return NextResponse.json({ detail: g.detail || "Generation failed" }, { status: res.status });

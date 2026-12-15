@@ -7,9 +7,11 @@ from typing import Literal, Optional
 
 import numpy as np
 import trimesh
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+
+from scan_csv import process_scan_csv
 
 # Create the FastAPI app
 app = FastAPI(title="Scan2Print AI - Geometry Service")
@@ -45,10 +47,10 @@ GOAL_TO_MATERIAL = {
 
 class GenerateRequest(BaseModel):
     """Input JSON schema for /generate."""
-    shape: Literal["box", "cylinder", "cone"]
+    shape: Literal["box", "cylinder", "cone", "sphere"]
     length: float
-    width: Optional[float] = None  # Ignored for cylinder and cone
-    height: float
+    width: Optional[float] = None  # Ignored for cylinder, cone, and sphere
+    height: Optional[float] = None  # Set equal to length (diameter) for sphere
     auto_orient: bool = False
     material_goal: Optional[Literal["strong", "flexible", "cheap", "heat_resistant"]] = None
     material: Optional[Literal["PLA", "PETG", "TPU", "ABS"]] = None
@@ -64,7 +66,15 @@ def validate_dimensions(req: GenerateRequest) -> None:
             status_code=400,
             detail=f"length must be > 0 and <= {MAX_X} mm",
         )
-    if req.height <= 0 or req.height > MAX_Z:
+    if req.shape == "sphere":
+        # Sphere diameter sets length, width, and height; must fit 220x220x250
+        if req.length > min(MAX_X, MAX_Y, MAX_Z):
+            raise HTTPException(
+                status_code=400,
+                detail=f"sphere diameter must be > 0 and <= {min(MAX_X, MAX_Y, MAX_Z)} mm",
+            )
+        return
+    if req.height is None or req.height <= 0 or req.height > MAX_Z:
         raise HTTPException(
             status_code=400,
             detail=f"height must be > 0 and <= {MAX_Z} mm",
@@ -83,6 +93,8 @@ def build_mesh(req: GenerateRequest) -> trimesh.Trimesh:
         mesh = trimesh.creation.box(extents=[req.length, req.width, req.height])
     elif req.shape == "cylinder":
         mesh = trimesh.creation.cylinder(radius=req.length / 2.0, height=req.height)
+    elif req.shape == "sphere":
+        mesh = trimesh.creation.uv_sphere(radius=req.length / 2.0)
     else:  # cone
         mesh = trimesh.creation.cone(radius=req.length / 2.0, height=req.height)
 
@@ -164,7 +176,7 @@ def resolve_material(req: GenerateRequest) -> tuple[str, str]:
     return mat, f"Manual selection: {mat}."
 
 
-def slice_stl(stl_path: Path, gcode_path: Path, material: str, supports: bool = False) -> None:
+def slice_stl(stl_path: Path, gcode_path: Path, material: str, supports: bool = False, brim: bool = False) -> None:
     """Run PrusaSlicer CLI to slice the STL into G-code using material settings."""
     if not Path(PRUSA_PATH).exists():
         raise HTTPException(
@@ -187,6 +199,8 @@ def slice_stl(stl_path: Path, gcode_path: Path, material: str, supports: bool = 
     ]
     if supports:
         cmd.append("--support-material")
+    if brim:
+        cmd.extend(["--brim-width", "5"])
     cmd.extend(["--output", str(gcode_path), str(stl_path)])
 
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -253,8 +267,12 @@ def generate_model(req: GenerateRequest):
     stl_path = OUTPUT_DIR / stl_name
     gcode_path = OUTPUT_DIR / gcode_name
 
+    # Sphere touches the bed at a single point: always enable supports and a brim
+    is_sphere = req.shape == "sphere"
+    warning = "Sphere needs supports and a brim; small bed contact" if is_sphere else None
+
     mesh.export(str(stl_path))
-    slice_stl(stl_path, gcode_path, material)
+    slice_stl(stl_path, gcode_path, material, supports=is_sphere, brim=is_sphere)
 
     filament_grams, print_time = parse_gcode_stats(gcode_path)
 
@@ -278,6 +296,9 @@ def generate_model(req: GenerateRequest):
         "material": material,
         "material_reason": material_reason,
         "orientation": orientation_info,
+        "supports_enabled": is_sphere,
+        "brim_enabled": is_sphere,
+        "warning": warning,
         "cost_pkr": {
             "filament": filament_cost,
             "electricity": electricity_cost,
@@ -506,8 +527,9 @@ def slice_checked_model(req: SliceModelRequest):
     if length > MAX_X or width > MAX_Y or height > MAX_Z:
         raise HTTPException(status_code=400, detail="Cannot slice: model exceeds 220x220x250 mm bed")
 
-    _, overhang_area, _, _ = score_orientation(mesh)
+    _, overhang_area, _, bed_contact = score_orientation(mesh)
     supports_enabled = overhang_area > 50.0
+    brim_enabled = bed_contact < 25.0
 
     material, material_reason = resolve_material(
         GenerateRequest(shape="box", length=10, width=10, height=10, material_goal=req.material_goal, material=req.material)
@@ -520,7 +542,7 @@ def slice_checked_model(req: SliceModelRequest):
     gcode_path = OUTPUT_DIR / gcode_name
 
     mesh.export(str(stl_path))
-    slice_stl(stl_path, gcode_path, material, supports=supports_enabled)
+    slice_stl(stl_path, gcode_path, material, supports=supports_enabled, brim=brim_enabled)
 
     filament_grams, print_time = parse_gcode_stats(gcode_path)
     grams = filament_grams or 0.0
@@ -547,6 +569,108 @@ def slice_checked_model(req: SliceModelRequest):
             "electricity": electricity_cost,
             "total": total_cost,
         },
+    }
+
+
+@app.post("/scan")
+async def scan_csv_endpoint(
+    file: UploadFile = File(...),
+    centre_distance: Optional[float] = Form(None),
+    turntable_top: float = Form(26.0),
+    real_height: Optional[float] = Form(None),
+    real_diameter: Optional[float] = Form(None),
+    material_goal: Optional[str] = Form(None),
+    material: Optional[str] = Form("PLA"),
+    price_per_kg: float = Form(3500.0),
+    printer_watts: float = Form(150.0),
+    unit_rate: float = Form(50.0),
+):
+    """Build a watertight 3D mesh from a scan CSV (Format A or B) and slice it."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty CSV file")
+
+    try:
+        mesh, meta = process_scan_csv(
+            raw,
+            centre_distance=centre_distance,
+            turntable_top=turntable_top,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    problems = list(meta["problems"])
+    bounds = mesh.bounds
+    length = round(float(bounds[1][0] - bounds[0][0]), 2)
+    width = round(float(bounds[1][1] - bounds[0][1]), 2)
+    height = round(float(bounds[1][2] - bounds[0][2]), 2)
+
+    if not mesh.is_watertight:
+        raise HTTPException(status_code=500, detail="Scanned mesh is not watertight")
+    if length > MAX_X or width > MAX_Y or height > MAX_Z:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Scanned object ({length}x{width}x{height} mm) exceeds 220x220x250 mm bed",
+        )
+
+    mat_key = material if material in MATERIAL_PRESETS else "PLA"
+    goal_key = material_goal if material_goal in GOAL_TO_MATERIAL else None
+    chosen_mat, mat_reason = resolve_material(
+        GenerateRequest(shape="box", length=10, width=10, height=10, material_goal=goal_key, material=mat_key)
+    )
+
+    _, overhang_area, _, bed_contact = score_orientation(mesh)
+    supports_enabled = overhang_area > 50.0
+    brim_enabled = bed_contact < 25.0
+
+    file_id = uuid.uuid4().hex[:8]
+    stl_name = f"scan_{file_id}.stl"
+    gcode_name = f"scan_{file_id}.gcode"
+    stl_path = OUTPUT_DIR / stl_name
+    gcode_path = OUTPUT_DIR / gcode_name
+
+    mesh.export(str(stl_path))
+    slice_stl(stl_path, gcode_path, chosen_mat, supports=supports_enabled, brim=brim_enabled)
+
+    filament_grams, print_time = parse_gcode_stats(gcode_path)
+    grams = filament_grams or 0.0
+    hours = parse_time_to_hours(print_time)
+    filament_cost = round((grams / 1000.0) * price_per_kg, 2)
+    electricity_cost = round((printer_watts / 1000.0) * hours * unit_rate, 2)
+    total_cost = round(filament_cost + electricity_cost, 2)
+
+    # Optional accuracy comparison against user's real measurements
+    measured_diameter = round((length + width) / 2.0, 2)
+    error_pct = {}
+    if real_height and real_height > 0:
+        error_pct["height_pct"] = round(abs(height - real_height) / real_height * 100.0, 2)
+    if real_diameter and real_diameter > 0:
+        error_pct["diameter_pct"] = round(abs(measured_diameter - real_diameter) / real_diameter * 100.0, 2)
+
+    return {
+        "stl_file": stl_name,
+        "gcode_file": gcode_name,
+        "length": length,
+        "width": width,
+        "height": height,
+        "measured_diameter": measured_diameter,
+        "volume_mm3": round(float(mesh.volume), 2),
+        "filament_grams": filament_grams,
+        "print_time": print_time,
+        "material": chosen_mat,
+        "material_reason": mat_reason,
+        "supports_enabled": supports_enabled,
+        "brim_enabled": brim_enabled,
+        "cost_pkr": {
+            "filament": filament_cost,
+            "electricity": electricity_cost,
+            "total": total_cost,
+        },
+        "problems": problems,
+        "accuracy_note": "approximate (sensor error a few mm)",
+        "format_detected": meta["format_detected"],
+        "layers_used": meta["layers_used"],
+        "error_pct": error_pct if error_pct else None,
     }
 
 
