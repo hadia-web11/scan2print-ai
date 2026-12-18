@@ -3,9 +3,13 @@ import pool from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { drawingSchema, addMissingProblems, initUsage, usedToday, DAILY_LIMIT, MAX_BYTES } from "@/lib/drawing";
 
-const PROMPT = `You read a simple engineering drawing of ONE object. Return ONLY JSON:
-{"shape":"box"|"cylinder"|"cone"|"sphere"|null,"length":mm|null,"width":mm|null,"height":mm|null,"material":"PLA"|"PETG"|"TPU"|"ABS"|null,"problems":[string]}
-Rules: use only sizes written on the drawing, converted to millimetres. For cylinder/cone, length = diameter and width = null. For sphere, length = diameter and width = null, height = null. NEVER guess or estimate a missing value: use null and add a sentence to problems. Also list unclear text, conflicting sizes or unsupported shapes in problems. Material only if written.`;
+const PROMPT = `You read an engineering drawing of an object (either ONE simple shape or a COMPLEX 3D object built from multiple parts/holes). Return ONLY JSON:
+{"shape":"box"|"cylinder"|"cone"|"sphere"|null,"length":mm|null,"width":mm|null,"height":mm|null,"material":"PLA"|"PETG"|"TPU"|"ABS"|null,"parts":[{"shape":"box"|"cylinder"|"cone"|"sphere"|null,"op":"add"|"subtract","length":mm|null,"width":mm|null,"height":mm|null,"x":mm,"y":mm,"z":mm}],"problems":[string]}
+Rules:
+1) Use ONLY sizes written on the drawing, converted to mm. NEVER guess a missing size: use null and add a sentence to problems.
+2) If it is ONE simple shape, leave "parts": [] and fill top-level shape/length/width/height.
+3) If it is a COMPLEX 3D drawing (multiple blocks, steps, bosses, L-bracket, or holes/cutouts), break it into "parts" (op="add" for solids, op="subtract" for holes/cutouts, x/y/z in mm relative to base center).
+4) For cylinder/cone/sphere, length = diameter and width = null (for sphere, height = null). Material only if written.`;
 
 export async function POST(request) {
   const user = await getCurrentUser();
@@ -46,6 +50,12 @@ export async function POST(request) {
     return NextResponse.json({ result: addMissingProblems(parsed.data), remaining: Math.max(0, DAILY_LIMIT - used) });
   } catch (err) {
     console.error("DRAWING ERROR:", err);
+    if (err?.code === "ENOTFOUND" || err?.code === "ECONNREFUSED" || err?.code === "ETIMEDOUT") {
+      return NextResponse.json(
+        { detail: "Could not reach database (check internet connection and retry)." },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ detail: "Analysis failed" }, { status: 500 });
   }
 }

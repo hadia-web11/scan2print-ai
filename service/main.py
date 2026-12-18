@@ -674,6 +674,116 @@ async def scan_csv_endpoint(
     }
 
 
+class PartItem(BaseModel):
+    """Single primitive part in a composite 3D model."""
+    shape: Literal["box", "cylinder", "cone", "sphere"]
+    op: Literal["add", "subtract"] = "add"
+    length: float
+    width: Optional[float] = None
+    height: Optional[float] = None
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+
+
+class CompositeRequest(BaseModel):
+    """Input JSON schema for /generate-composite (multi-part CSG)."""
+    parts: list[PartItem]
+    material_goal: Optional[Literal["strong", "flexible", "cheap", "heat_resistant"]] = None
+    material: Optional[Literal["PLA", "PETG", "TPU", "ABS"]] = None
+    price_per_kg: float = 3500.0
+    printer_watts: float = 150.0
+    unit_rate: float = 50.0
+
+
+@app.post("/generate-composite")
+def generate_composite(req: CompositeRequest):
+    """Combine multiple primitives (union/difference) into one watertight STL and slice."""
+    if not req.parts:
+        raise HTTPException(status_code=400, detail="At least one part is required")
+
+    combined = None
+    for idx, p in enumerate(req.parts):
+        part_req = GenerateRequest(
+            shape=p.shape,
+            length=p.length,
+            width=p.width,
+            height=p.height,
+        )
+        validate_dimensions(part_req)
+        part_mesh = build_mesh(part_req)
+        part_mesh.apply_translation([p.x, p.y, p.z])
+
+        if idx == 0:
+            if p.op == "subtract":
+                raise HTTPException(status_code=400, detail="First part must be 'add'")
+            combined = part_mesh
+        elif p.op == "add":
+            combined = combined.union(part_mesh)
+        else:
+            combined = combined.difference(part_mesh)
+
+    if combined is None or len(combined.faces) == 0:
+        raise HTTPException(status_code=400, detail="Resulting mesh is empty")
+
+    combined.apply_translation([0.0, 0.0, -combined.bounds[0][2]])
+    if not combined.is_watertight:
+        trimesh.repair.fill_holes(combined)
+        trimesh.repair.fix_normals(combined)
+    if not combined.is_watertight:
+        raise HTTPException(status_code=500, detail="Composite mesh is not watertight")
+
+    bounds = combined.bounds
+    length = round(float(bounds[1][0] - bounds[0][0]), 2)
+    width = round(float(bounds[1][1] - bounds[0][1]), 2)
+    height = round(float(bounds[1][2] - bounds[0][2]), 2)
+    if length > MAX_X or width > MAX_Y or height > MAX_Z:
+        raise HTTPException(status_code=400, detail=f"Model ({length}x{width}x{height} mm) exceeds 220x220x250 mm bed")
+
+    material, material_reason = resolve_material(
+        GenerateRequest(shape="box", length=10, width=10, height=10, material_goal=req.material_goal, material=req.material)
+    )
+    _, overhang_area, _, bed_contact = score_orientation(combined)
+    supports_enabled = overhang_area > 50.0
+    brim_enabled = bed_contact < 25.0
+
+    file_id = uuid.uuid4().hex[:8]
+    stl_name = f"composite_{file_id}.stl"
+    gcode_name = f"composite_{file_id}.gcode"
+    stl_path = OUTPUT_DIR / stl_name
+    gcode_path = OUTPUT_DIR / gcode_name
+
+    combined.export(str(stl_path))
+    slice_stl(stl_path, gcode_path, material, supports=supports_enabled, brim=brim_enabled)
+
+    filament_grams, print_time = parse_gcode_stats(gcode_path)
+    grams = filament_grams or 0.0
+    hours = parse_time_to_hours(print_time)
+    filament_cost = round((grams / 1000.0) * req.price_per_kg, 2)
+    electricity_cost = round((req.printer_watts / 1000.0) * hours * req.unit_rate, 2)
+    total_cost = round(filament_cost + electricity_cost, 2)
+
+    return {
+        "stl_file": stl_name,
+        "gcode_file": gcode_name,
+        "length": length,
+        "width": width,
+        "height": height,
+        "volume_mm3": round(float(combined.volume), 2),
+        "filament_grams": filament_grams,
+        "print_time": print_time,
+        "material": material,
+        "material_reason": material_reason,
+        "supports_enabled": supports_enabled,
+        "brim_enabled": brim_enabled,
+        "cost_pkr": {
+            "filament": filament_cost,
+            "electricity": electricity_cost,
+            "total": total_cost,
+        },
+    }
+
+
 @app.get("/files/{name}")
 def download_file(name: str):
     """Download a generated STL or G-code file safely."""
