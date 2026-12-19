@@ -34,6 +34,7 @@ export async function POST(request) {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      signal: AbortSignal.timeout(25000),
       body: JSON.stringify({
         contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: file.type, data: b64 } }] }],
         generationConfig: { responseMimeType: "application/json", temperature: 0 },
@@ -50,6 +51,12 @@ export async function POST(request) {
     return NextResponse.json({ result: addMissingProblems(parsed.data), remaining: Math.max(0, DAILY_LIMIT - used) });
   } catch (err) {
     console.error("DRAWING ERROR:", err);
+    if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+      return NextResponse.json(
+        { detail: "Gemini took too long to respond. Please try again." },
+        { status: 504 }
+      );
+    }
     if (err?.code === "ENOTFOUND" || err?.code === "ECONNREFUSED" || err?.code === "ETIMEDOUT") {
       return NextResponse.json(
         { detail: "Could not reach database (check internet connection and retry)." },
