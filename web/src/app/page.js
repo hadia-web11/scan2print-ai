@@ -60,6 +60,9 @@ export default function Home() {
   }
 
   useEffect(() => {
+    // Wake up the SnapDeploy geometry service in the background as soon as the site loads
+    fetch("/api/warmup").catch(() => {});
+
     fetch("/api/auth/me")
       .then((r) => r.json())
       .then((d) => {
