@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 // Python FastAPI service URL (only called from the Next.js server, never the browser)
-const PYTHON_SERVICE_URL = process.env.PYTHON_SERVICE_URL || "http://127.0.0.1:8000";
+const PYTHON_SERVICE_URL = (process.env.PYTHON_SERVICE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
 
 export async function POST(request) {
   try {
@@ -13,6 +13,20 @@ export async function POST(request) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+
+    const contentType = res.headers.get("content-type") || "";
+    const isWakePage = res.headers.get("x-wake-page") === "true";
+
+    if (isWakePage || !contentType.includes("application/json")) {
+      return NextResponse.json(
+        {
+          detail: isWakePage
+            ? "Geometry service is waking up on SnapDeploy. Please wait 30–60 seconds and click Generate & Slice again."
+            : `Geometry service returned an unexpected response (${res.status}).`,
+        },
+        { status: res.status || 503 }
+      );
+    }
 
     const data = await res.json();
     return NextResponse.json(data, { status: res.status });
