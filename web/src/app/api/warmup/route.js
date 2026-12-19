@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { PYTHON_SERVICE_URL, isWakePageResponse, triggerSnapDeployWake } from "@/lib/service";
 
+export const maxDuration = 30;
+
 // Lightweight ping to wake up the SnapDeploy container in the background
 export async function GET() {
   try {
