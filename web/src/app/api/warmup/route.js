@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-
-const PYTHON_SERVICE_URL = (process.env.PYTHON_SERVICE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+import { PYTHON_SERVICE_URL, isWakePageResponse, triggerSnapDeployWake } from "@/lib/service";
 
 // Lightweight ping to wake up the SnapDeploy container in the background
 export async function GET() {
@@ -8,12 +7,13 @@ export async function GET() {
     const res = await fetch(`${PYTHON_SERVICE_URL}/docs`, {
       cache: "no-store",
     });
-    const isWakePage = res.headers.get("x-wake-page") === "true";
-    return NextResponse.json({
-      awake: res.ok && !isWakePage,
-      status: res.status,
-    });
+    if (isWakePageResponse(res)) {
+      await triggerSnapDeployWake();
+      return NextResponse.json({ awake: false, waking: true, status: 503 });
+    }
+    return NextResponse.json({ awake: res.ok, waking: false, status: res.status });
   } catch {
-    return NextResponse.json({ awake: false, status: 503 });
+    await triggerSnapDeployWake();
+    return NextResponse.json({ awake: false, waking: true, status: 503 });
   }
 }

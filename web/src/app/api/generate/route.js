@@ -1,30 +1,44 @@
 import { NextResponse } from "next/server";
-
-// Python FastAPI service URL (only called from the Next.js server, never the browser)
-const PYTHON_SERVICE_URL = (process.env.PYTHON_SERVICE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+import {
+  PYTHON_SERVICE_URL,
+  isWakePageResponse,
+  waitUntilServiceAwake,
+} from "@/lib/service";
 
 export async function POST(request) {
   try {
     const body = await request.json();
 
-    // Forward the JSON request to the Python FastAPI /generate endpoint
-    const res = await fetch(`${PYTHON_SERVICE_URL}/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const callGenerate = () =>
+      fetch(`${PYTHON_SERVICE_URL}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    let res = await callGenerate();
+
+    // If SnapDeploy is sleeping, wake it and wait automatically before retrying once
+    if (isWakePageResponse(res)) {
+      const awake = await waitUntilServiceAwake(45000);
+      if (awake) {
+        res = await callGenerate();
+      } else {
+        return NextResponse.json(
+          {
+            detail:
+              "Geometry service is still waking up on SnapDeploy. Please click Generate & Slice once more.",
+          },
+          { status: 503 }
+        );
+      }
+    }
 
     const contentType = res.headers.get("content-type") || "";
-    const isWakePage = res.headers.get("x-wake-page") === "true";
-
-    if (isWakePage || !contentType.includes("application/json")) {
+    if (!contentType.includes("application/json")) {
       return NextResponse.json(
-        {
-          detail: isWakePage
-            ? "Geometry service is waking up on SnapDeploy. Please wait 30–60 seconds and click Generate & Slice again."
-            : `Geometry service returned an unexpected response (${res.status}).`,
-        },
-        { status: res.status || 503 }
+        { detail: `Geometry service returned an unexpected response (${res.status}).` },
+        { status: res.status || 502 }
       );
     }
 
